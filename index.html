@@ -1101,7 +1101,7 @@ function addWallPoint(q){
   toast(tr('已添加墙体', `Added ${h ? w[2]-w[0] : w[3]-w[1]} mm wall`));
 }
 function setTool(t){
-  ui.tool = t; ui.osel = null; ui.wsel = null; requestAnimationFrame(drawWallSel); ui.wA = null; ui.mA = null; ui.mCur = null;
+  ui.tool = t; ui.msel = null; ui.osel = null; ui.wsel = null; requestAnimationFrame(drawWallSel); ui.wA = null; ui.mA = null; ui.mCur = null;
   svg.setAttribute('class', 'tool-' + t);
   document.querySelectorAll('#tools .btn').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   syncModeHint();
@@ -1297,6 +1297,13 @@ function drawWallSel(){
   let g = document.getElementById('gWallSel');
   if (!g){ g = document.createElementNS('http://www.w3.org/2000/svg','g'); g.id = 'gWallSel'; }
   $('#gWalls').parentNode.appendChild(g);
+  const m = ui.tool === 'select' && ui.msel != null && state.measures[ui.msel];
+  if (m){
+    const k = 1 / svg.getScreenCTM().a;
+    const dot = (end,p) => `<circle data-mend="${end}" cx="${p.x}" cy="${p.y}" r="${9*k}" fill="#fff" stroke="#2e7ddc" stroke-width="${3*k}" style="cursor:move"/>`;
+    g.innerHTML = `<line x1="${m.a.x}" y1="${m.a.y}" x2="${m.b.x}" y2="${m.b.y}" stroke="#2e7ddc" stroke-width="${4*k}" opacity=".5"/>` + dot('a',m.a) + dot('b',m.b);
+    bar.style.display = 'flex'; bar.querySelector('#selFlip').style.display = 'none'; return;
+  }
   const w = ui.tool === 'editwall' && ui.wsel != null && !state.demolished.includes('w'+ui.wsel) && WALLS[ui.wsel];
   const op = ui.tool === 'editwall' && ui.osel && ({wins:WINS, doors:DOORS, slides:SLIDES})[ui.osel[0]][ui.osel[1]];
   bar.style.display = (w || op) && !document.body.classList.contains('m3d') ? 'flex' : 'none';
@@ -1319,6 +1326,7 @@ function openingAt(p){
   return all.find(a => hit(a[2])) || DOORS.map((d,i) => ['doors',i,boxOf(d)]).find(a => hit(a[2]));
 }
 function removeSelected(){
+  if (ui.msel != null){ const i = ui.msel; ui.msel = null; return mutate(() => state.measures.splice(i,1)); }
   if (ui.osel){ const [k,i] = ui.osel; ui.osel = null;
     return mutate(() => { const [gone] = openings()[k].splice(i,1);
       if (k === 'wins') state.added.push([...gone, 'e']);   // fill the hole with wall
@@ -1374,6 +1382,49 @@ svg.addEventListener('pointerdown', e => {
   const p = toMM(e), t = 8 / svg.getScreenCTM().a;
   const i = state.measures.findIndex(({a,b}) => { const dx = b.x-a.x, dy = b.y-a.y, k = Math.max(0, Math.min(1, ((p.x-a.x)*dx + (p.y-a.y)*dy) / (dx*dx+dy*dy || 1))); return Math.hypot(p.x-a.x-k*dx, p.y-a.y-k*dy) < t; });
   if (i >= 0){ e.stopImmediatePropagation(); mutate(() => state.measures.splice(i,1)); }
+}, true);
+// ---- select and edit measurements ----
+let mdrag = null;
+const measureAt = p => state.measures.findIndex(({a,b}) => {
+  const dx = b.x-a.x, dy = b.y-a.y, k = Math.max(0, Math.min(1, ((p.x-a.x)*dx + (p.y-a.y)*dy) / (dx*dx+dy*dy || 1)));
+  return Math.hypot(p.x-a.x-k*dx, p.y-a.y-k*dy) < 10 / svg.getScreenCTM().a;
+});
+svg.addEventListener('pointerdown', e => {
+  if (ui.tool !== 'select' || e.button !== 0) return;
+  const p = toMM(e), end = e.target.dataset.mend;
+  if (end === undefined){
+    const i = measureAt(p);
+    if (i < 0){ if (ui.msel != null){ ui.msel = null; drawWallSel(); } return; }
+    ui.msel = i;
+  }
+  e.stopImmediatePropagation(); e.preventDefault(); select(null);
+  mdrag = {end, p, m:JSON.parse(JSON.stringify(state.measures[ui.msel])), before:snap(), moved:false};
+  svg.setPointerCapture(e.pointerId); drawWallSel();
+}, true);
+svg.addEventListener('pointermove', e => {
+  if (!mdrag) return;
+  e.stopImmediatePropagation();
+  const p = toMM(e), dx = p.x - mdrag.p.x, dy = p.y - mdrag.p.y;
+  if (!mdrag.moved && Math.hypot(dx,dy) < 4 / svg.getScreenCTM().a) return;
+  const m = JSON.parse(JSON.stringify(mdrag.m)), r = v => Math.round(v/10)*10;
+  if (mdrag.end){
+    const q = {...snapPoint(p, e.shiftKey)}, o = m[mdrag.end === 'a' ? 'b' : 'a'];
+    if (Math.abs(q.x-o.x) < 120) q.x = o.x;   // keep the line straight
+    if (Math.abs(q.y-o.y) < 120) q.y = o.y;
+    m[mdrag.end] = {x:q.x, y:q.y};
+  } else [m.a, m.b].forEach(v => { v.x += r(dx); v.y += r(dy); });
+  state.measures[ui.msel] = m; mdrag.moved = true; renderAll();
+}, true);
+['pointerup','pointercancel'].forEach(t => svg.addEventListener(t, e => {
+  if (!mdrag) return;
+  e.stopImmediatePropagation();
+  if (mdrag.moved) commit(mdrag.before);
+  mdrag = null;
+}, true));
+addEventListener('keydown', e => {
+  if (ui.msel == null || ui.tool !== 'select' || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); e.stopImmediatePropagation(); removeSelected(); }
+  else if (e.key === 'Escape'){ ui.msel = null; drawWallSel(); }
 }, true);
 let wdrag = null;
 function wallAt(p){  // nearest wall within 8 screen px, even under labels or openings
