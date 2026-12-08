@@ -239,6 +239,8 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
       <button class="btn" data-tool="measure" title="测量 (M)" data-en-title="Measure (M)" data-en="Measure">测量</button>
       <button class="btn" data-tool="editwall" title="Edit walls (E): click a wall, drag it or its ends" data-en-title="Edit walls (E): click a wall, drag it or its ends" data-en="✎ Edit walls">✎ 编辑墙体</button>
       <button class="btn" data-tool="wall" title="Add wall: click start, then end" data-en-title="Add wall: click start, then end" data-en="Add wall">加墙</button>
+      <button class="btn" data-tool="adddoor" data-en="+ Door">+ 门</button>
+      <button class="btn" data-tool="addwindow" data-en="+ Window">+ 窗</button>
       <button class="btn" data-tool="demolish" title="拆除墙体 (X)" data-en-title="Remove walls (X)" data-en="Demolish">拆改墙体</button>
     </div>
     <div class="grp only2d">
@@ -295,7 +297,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
       </div></details>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
   </header>
- 
+
   <aside class="lib">
     <div id="lib3d" class="only3d">
       <h4 data-en="Rooms · click to fly there">房间 · 点击飞到该房间</h4>
@@ -303,7 +305,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
     </div>
     <div id="lib"></div>
   </aside>
- 
+
   <main id="stage">
     <svg id="plan" class="tool-select" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">
       <defs id="defs"></defs>
@@ -331,9 +333,9 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
     <div class="modehint" id="modehint"></div>
     <div id="fab"></div>
   </main>
- 
+
   <aside class="right"><div id="panel"></div></aside>
- 
+
   <footer>
     <span class="only2d">X <b id="cx">—</b></span><span class="only2d">Y <b id="cy">—</b></span>
     <span class="only2d"><span data-en="Scale">当前比例</span> <b id="ratio">—</b></span>
@@ -343,7 +345,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
   </footer>
 </div>
 <div id="toast"></div>
- 
+
 <script>
 /* ======================= 多语言（中文 / English，默认中文） ======================= */
 const LANG_KEY = 'huxing-lang';
@@ -384,7 +386,7 @@ function applyStaticLang(){
   document.querySelectorAll('[data-en-title]').forEach(el => { el.dataset.zhTitle ??= el.title; el.title = tr(el.dataset.zhTitle, el.dataset.enTitle); });
   document.querySelectorAll('#langSel [data-lang]').forEach(b => { const on = b.dataset.lang === LANG; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 }
- 
+
 /* ============================================================
  *  户型数据（单位 mm，原点 = 左侧外墙内皮 / 顶部外墙内皮）
  *  所有数值均按原始户型图尺寸标注推算：
@@ -442,18 +444,18 @@ const LIB = [
     ['piano','立式钢琴',1500,600,'#1f1d1b'],['treadmill','跑步机',800,1800,'#3a3a3c'],['armchair','阅读椅',750,800,'#c9a98a']]},
 ];
 const typeColor = t => { for (const c of LIB) for (const i of c.items) if (i[0]===t) return i[4]; return '#eee'; };
- 
+
 let _n = 1;
 const uid = () => 'f' + Date.now().toString(36) + (_n++);
 const F = (type,name,cx,cy,w,d,rot=0,color) => ({id:uid(),type,name,cx,cy,w,d,rot,color:color||typeColor(type)});
- 
+
 function defaultFurniture(){ return []; }
- 
+
 function defaultState(){
   const rooms = {}; ROOMS.forEach(r => rooms[r.id] = {name:r.name, mat:r.mat});
-  return {furniture:defaultFurniture(), rooms, demolished:[], added:[], edits:{}, measures:[]};
+  return {furniture:defaultFurniture(), rooms, demolished:[], added:[], edits:{}, openings:null, measures:[]};
 }
- 
+
 const STORE = 'dara-flat2-v1';
 function load(){
   try { const s = JSON.parse(localStorage.getItem(STORE)); if (s && Array.isArray(s.furniture)) return fixState(s); } catch(e) {}
@@ -462,10 +464,11 @@ function load(){
 function fixState(s){
   const d = defaultState();
   s.rooms = Object.assign(d.rooms, s.rooms || {});
-  s.demolished = s.demolished || []; s.added = s.added || []; s.edits = s.edits || {}; s.measures = s.measures || [];
+  s.demolished = s.demolished || []; s.added = s.added || []; s.edits = s.edits || {};
+  s.measures = (s.measures || []).filter(({a,b}) => !(Math.abs(Math.hypot(b.x-a.x, b.y-a.y) - 1000) <= 5 && (a.x+b.x)/2 > 5000 && (a.x+b.x)/2 < 7000 && (a.y+b.y)/2 < 1500)); s.measures = s.measures || [];
   return s;
 }
- 
+
 const PX_MM = 25.4 / 96;                       // 1 CSS px = 0.2646 mm
 const COARSE = matchMedia('(pointer:coarse)').matches;   // iPad / 手机等触屏为主的设备
 const TAP = COARSE ? 9 : 4;                    // 手指按下后移动超过该像素才算拖动
@@ -473,15 +476,15 @@ const narrow = () => matchMedia('(max-width:1100px)').matches;
 const BOUNDS = {x:-1850, y:-1750, w:15600, h:14100};
 const $ = s => document.querySelector(s);
 const svg = $('#plan');
- 
- 
+
+
 /* ======================= 状态 / 历史 / 存储 ======================= */
 let state = load() || defaultState();
 const ui = {tool:'select', sel:null, mA:null, mCur:null,
   layers:{dims:true, labels:true, furn:true, grid:false, bearing:false, wallSnap:true}};
 let view = {x0:0, y0:0, s:.06};
 const undoStack = [], redoStack = [];
- 
+
 function save(){ try { localStorage.setItem(STORE, JSON.stringify(state)); } catch(e) {} }
 const snap = () => JSON.stringify(state);
 function commit(before){ undoStack.push(before); if (undoStack.length > 150) undoStack.shift(); redoStack.length = 0; save(); }
@@ -490,7 +493,7 @@ function undo(){ if (!undoStack.length) return toast(tr('没有可撤销的操�
 function redo(){ if (!redoStack.length) return; undoStack.push(snap()); state = JSON.parse(redoStack.pop()); validateSel(); save(); renderAll(); }
 function validateSel(){ if (ui.sel?.kind==='furn' && !getF(ui.sel.id)) ui.sel = null; }
 const getF = id => state.furniture.find(f => f.id === id);
- 
+
 /* ======================= 几何工具 ======================= */
 const area = poly => Math.abs(poly.reduce((a,p,i) => { const q = poly[(i+1)%poly.length]; return a + p[0]*q[1] - q[0]*p[1]; }, 0)) / 2 / 1e6;
 const perim = poly => poly.reduce((a,p,i) => { const q = poly[(i+1)%poly.length]; return a + Math.hypot(q[0]-p[0], q[1]-p[1]); }, 0) / 1000;
@@ -499,11 +502,11 @@ function aabb(f){ const a = f.rot*Math.PI/180, c = Math.abs(Math.cos(a)), s = Ma
 const fmt = (n, d=2) => n.toFixed(d);
 const norm = a => ((Math.round(a) % 360) + 360) % 360;
 function snapRects(){ return WALLS.filter((w,i) => !state.demolished.includes('w'+i)).concat(WINS); }
- 
+
 /* ======================= 颜色 / 材质图案 ======================= */
 function hex2rgb(h){ h = h.replace('#',''); if (h.length===3) h = h.split('').map(c=>c+c).join(''); const n = parseInt(h,16); return [(n>>16)&255,(n>>8)&255,n&255]; }
 function shade(h,k){ const f = v => Math.max(0,Math.min(255,Math.round(k>1 ? v+(255-v)*(k-1)*2 : v*k))); return '#'+hex2rgb(h).map(v=>f(v).toString(16).padStart(2,'0')).join(''); }
- 
+
 function buildDefs(){
   const plank = (id,base,line) => `<pattern id="m-${id}" patternUnits="userSpaceOnUse" width="1800" height="360">
       <rect width="1800" height="360" fill="${base}"/>
@@ -526,7 +529,7 @@ function buildDefs(){
     <pattern id="grid" patternUnits="userSpaceOnUse" width="1000" height="1000">
       <path d="M500 0V1000M0 500H1000" stroke="#e5dfd3" stroke-width="8"/><path d="M0 0V1000M0 0H1000" stroke="#d8d0c1" stroke-width="14"/></pattern>`;
 }
- 
+
 /* ======================= 家具图例 ======================= */
 const ST = 'stroke="#3d3a34" stroke-width="1" vector-effect="non-scaling-stroke"';
 const rc = (x,y,w,h,f,ex='') => `<rect x="${x}" y="${y}" width="${Math.max(0,w)}" height="${Math.max(0,h)}" fill="${f}" ${ST} ${ex}/>`;
@@ -534,7 +537,7 @@ const ec = (cx,cy,rx,ry,f,ex='') => `<ellipse cx="${cx}" cy="${cy}" rx="${Math.m
 const ln = (x1,y1,x2,y2,ex='') => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${ST} ${ex}/>`;
 const pa = (d,f='none',ex='') => `<path d="${d}" fill="${f}" ${ST} ${ex}/>`;
 const DASH = 'stroke-dasharray="4 3"';
- 
+
 function furnSVG(t,w,d,c){
   const x = -w/2, y = -d/2, m = Math.min(w,d);
   switch (t){
@@ -635,17 +638,31 @@ function furnSVG(t,w,d,c){
     default: return rc(x,y,w,d,c);
   }
 }
- 
+
 /* ======================= 渲染 ======================= */
 const NOLABEL = ['plant','floorlamp','sidetable','barstool','beanbag'];
+// floor under removed walls and doors: each half takes the texture of the room on that side
+function floorPatches(){
+  const inP = (P,x,y) => P.reduce((c,a,i) => { const b = P[(i+1)%P.length]; return (a[1] > y) !== (b[1] > y) && x < a[0] + (y-a[1])*(b[0]-a[0])/(b[1]-a[1]) ? !c : c; }, false);
+  const mat = (x,y) => { const r = ROOMS.find(r => inP(r.poly,x,y)); return r && state.rooms[r.id].mat; };
+  const holes = [...state.demolished.map(id => WALLS[+id.slice(1)]), ...Object.keys(state.edits).map(i => ORIG_WALLS[i]), ...(state.openings?.gaps || [])];
+  return holes.filter(Boolean).map(r => {
+    const h = r[2]-r[0] >= r[3]-r[1], mx = (r[0]+r[2])/2, my = (r[1]+r[3])/2;
+    const probe = side => { for (const d of [30, 150, 350]){ const m = h ? mat(mx, side ? r[3]+d : r[1]-d) : mat(side ? r[2]+d : r[0]-d, my); if (m) return m; } };
+    let a = probe(0), b = probe(1);
+    a ||= b || mat(r[0]-60, r[1]-60) || mat(r[2]+60, r[3]+60) || 'tile800'; b ||= a;
+    const box = (x0,y0,x1,y1,m) => `<rect x="${x0-8}" y="${y0-8}" width="${x1-x0+16}" height="${y1-y0+16}" fill="url(#m-${m})" pointer-events="none"/>`;
+    return h ? box(r[0],r[1],r[2],my,a) + box(r[0],my,r[2],r[3],b) : box(r[0],r[1],mx,r[3],a) + box(mx,r[1],r[2],r[3],b);
+  }).join('');
+}
 function renderRooms(){
-  let s = '';
+  let s = floorPatches();
   ROOMS.forEach(r => s += `<polygon class="room" data-room="${r.id}" points="${r.poly.map(p=>p.join(',')).join(' ')}" fill="url(#m-${state.rooms[r.id].mat})"/>`);
   const sill = ([a,b,c,d]) => `<rect x="${a}" y="${b}" width="${c-a}" height="${d-b}" fill="#e2dacb" stroke="#b9b0a0" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
   DOORS.forEach(d => s += sill(d.rect)); SLIDES.forEach(d => s += sill(d.rect));
   $('#gRooms').innerHTML = s;
 }
- 
+
 function renderFurn(){
   const g = $('#gFurn');
   g.setAttribute('display', ui.layers.furn ? 'inline' : 'none');
@@ -656,17 +673,17 @@ function renderFurn(){
     return `<g class="furn" data-fid="${f.id}" transform="translate(${f.cx} ${f.cy}) rotate(${f.rot})">${furnSVG(f.type,f.w,f.d,f.color)}${label}</g>`;
   }).join('');
 }
- 
+
 function renderWalls(){
   $('#gWalls').innerHTML = WALLS.map((w,i) => {
     const [x0,y0,x1,y1,k] = w, id = 'w'+i, dem = state.demolished.includes(id);
     let fill = k==='b' ? (ui.layers.bearing ? '#b8412c' : '#26241f') : k==='low' ? '#e9e3d8' : k==='e' ? '#8f897d' : '#a7a195';
     let ex = k==='low' ? 'stroke="#8f897d" stroke-width="1" vector-effect="non-scaling-stroke"' : '';
-    if (dem){ fill = 'rgba(198,91,58,.12)'; ex = 'stroke="#c65b3a" stroke-width="1.2" stroke-dasharray="5 3" vector-effect="non-scaling-stroke"'; }
+    if (dem){ fill = 'transparent'; ex = ''; }
     return `<rect class="wall" data-wall="${id}" x="${x0}" y="${y0}" width="${x1-x0}" height="${y1-y0}" fill="${fill}" ${ex}/>`;
   }).join('');
 }
- 
+
 function renderOpenings(){
   const WS = 'stroke="#4f7394" stroke-width="1" vector-effect="non-scaling-stroke"';
   let s = '';
@@ -694,7 +711,7 @@ function renderOpenings(){
         <text x="11000" y="11500" font-size="200" fill="#b5653a">${tr('入户','Entry')}</text>`;
   $('#gOpen').innerHTML = s;
 }
- 
+
 function renderLabels(){
   const g = $('#gLabels');
   g.setAttribute('display', ui.layers.labels ? 'inline' : 'none');
@@ -704,7 +721,7 @@ function renderLabels(){
       <text x="${x}" y="${y+260}" font-size="175" text-anchor="middle" fill="#7d7366" ${halo}>${fmt(area(r.poly))} m²</text>`;
   }).join('');
 }
- 
+
 function renderDims(){
   const DC = '#7d7160', LS = `stroke="${DC}" stroke-width="1" vector-effect="non-scaling-stroke"`, TK = `stroke="${DC}" stroke-width="2" vector-effect="non-scaling-stroke"`;
   const txt = (x,y,v,rot) => `<text x="${x}" y="${y}" font-size="${v<400?140:200}" text-anchor="middle" fill="${DC}" ${rot?`transform="rotate(-90 ${x} ${y})"`:''}>${v}</text>`;
@@ -722,11 +739,11 @@ function renderDims(){
     chain(true,-750,0,[12080]) + chain(false,-800,0,[10280]);
   g.setAttribute('display', ui.layers.dims ? 'inline' : 'none');
 }
- 
+
 function renderGrid(){
   $('#gGrid').innerHTML = `<rect x="-20000" y="-20000" width="55000" height="55000" fill="${ui.layers.grid ? 'url(#grid)' : 'transparent'}" data-bg="1"/>`;
 }
- 
+
 function renderMeasure(){
   const k = 1/view.s, fs = 12*k;
   const one = (a,b,tmp) => {
@@ -744,7 +761,7 @@ function renderMeasure(){
   if (ui.mA) s += `<circle cx="${ui.mA.x}" cy="${ui.mA.y}" r="${3*k}" fill="#2f5d62"/>`;
   $('#gMeasure').innerHTML = s;
 }
- 
+
 function renderSel(){
   const k = 1/view.s; let s = '';
   if (ui.sel?.kind === 'furn'){
@@ -770,18 +787,24 @@ function renderSel(){
   }
   $('#gSel').innerHTML = s;
 }
- 
+
 let ORIG_WALLS;
 function syncWalls(){ ORIG_WALLS ||= WALLS.slice(0, BASE_WALLS); WALLS.length = 0; WALLS.push(...ORIG_WALLS.map((w,i) => state.edits[i] || w), ...state.added); }
 let ORIG_ROOMS, roomSig = '';
 // Recalculate closed rooms from the walls. Open-plan zones (touching outlines) stay separate.
+let ORIG_OPEN;
+function syncOpenings(){
+  ORIG_OPEN ||= JSON.stringify({wins:WINS, doors:DOORS, slides:SLIDES, gaps:[]});
+  const o = state.openings ? JSON.parse(JSON.stringify(state.openings)) : JSON.parse(ORIG_OPEN);
+  [[WINS,o.wins],[DOORS,o.doors],[SLIDES,o.slides]].forEach(([A,v]) => { A.length = 0; A.push(...v); });
+}
 function syncRooms(){
   ORIG_ROOMS ||= ROOMS.slice();
-  const sig = JSON.stringify([state.added, state.edits, state.demolished]);
+  const sig = JSON.stringify([state.added, state.edits, state.demolished, state.openings]);
   let list = ORIG_ROOMS;
-  if (sig !== roomSig && (state.added.length || state.demolished.length || Object.keys(state.edits).length)){
+  if (sig !== roomSig && (state.openings || state.added.length || state.demolished.length || Object.keys(state.edits).length)){
     const walls = WALLS.filter((w,i) => !state.demolished.includes('w'+i));
-    const solid = walls.concat(WINS, DOORS.map(d => d.rect), SLIDES.map(d => d.rect));
+    const solid = walls.concat(WINS, DOORS.map(d => d.rect), SLIDES.map(d => d.rect), state.openings?.gaps || []);
     const rects = solid.concat(ORIG_WALLS);
     const axis = k => [...new Set(rects.flatMap(r => [r[k], r[k+2]]).concat(ORIG_ROOMS.flatMap(r => r.poly.map(p => p[k]))))].sort((a,b) => a-b);
     const xs = axis(0), ys = axis(1), nx = xs.length-1, ny = ys.length-1;
@@ -835,22 +858,22 @@ function syncRooms(){
   ROOMS.forEach(r => state.rooms[r.id] ||= {name:r.name, mat:(state.rooms[r.from] || r).mat});
 }
 function renderAll(){
-  syncWalls(); syncRooms();
+  syncWalls(); syncOpenings(); syncRooms(); renderOpenings();
   renderGrid(); renderRooms(); renderFurn(); renderWalls(); renderLabels(); renderMeasure(); renderSel(); renderPanel(); updateHeader();
   window.View3D?.sync();
   drawWallSel();
 }
- 
+
 function updateHeader(){
   const tot = ROOMS.filter(r => r.counted !== false).reduce((a,r) => a + area(r.poly), 0);
   $('#subtitle').textContent = tr(`套内使用面积约 ${fmt(tot)} m² · 尺寸单位 mm · 原图比例 1:60`, `Net floor area ≈ ${fmt(tot)} m² · Units: mm · Original scale 1:60`);
   $('#undo').disabled = !undoStack.length; $('#redo').disabled = !redoStack.length;
   $('#undo').style.opacity = undoStack.length ? 1 : .4; $('#redo').style.opacity = redoStack.length ? 1 : .4;
 }
- 
+
 /* ======================= 右侧面板 ======================= */
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
- 
+
 function renderPanel(){
   renderFab();
   const p = $('#panel');
@@ -858,7 +881,7 @@ function renderPanel(){
   if (ui.sel?.kind === 'room'){ p.innerHTML = roomPanel(ROOMS.find(r => r.id === ui.sel.id)); bindRoomPanel(); return; }
   p.innerHTML = overviewPanel(); bindOverview();
 }
- 
+
 function overviewPanel(){
   const rows = ROOMS.map(r => {
     const st = state.rooms[r.id];
@@ -916,7 +939,7 @@ function bindOverview(){
   $('#clearMeasure').onclick = () => state.measures.length && mutate(() => state.measures = []);
   $('#clearFurn').onclick = clearLayout;
 }
- 
+
 // 底部浮动工具条：触屏没有键盘，旋转 / 复制 / 删除都放在这里
 function renderFab(){
   const fab = $('#fab'), f = ui.sel?.kind === 'furn' && getF(ui.sel.id), r = ui.sel?.kind === 'room' && ROOMS.find(r => r.id === ui.sel.id);
@@ -932,7 +955,7 @@ function renderFab(){
     prop:() => drawer('panel', true), done:() => { select(null); closeDrawers(); },
   })[b.dataset.a]());
 }
- 
+
 function clearLayout(){
   const n = state.furniture.length;
   if (!n) return toast(tr('当前没有布置任何家具', 'There is no furniture to clear'));
@@ -940,7 +963,7 @@ function clearLayout(){
   ui.sel = null; mutate(() => state.furniture = []);
   toast(tr('已清空布置，可点「撤销」恢复', 'Layout cleared — Undo to restore'));
 }
- 
+
 /* 侧栏开合：which = 'lib' | 'panel' | null，open 不传则切换。
  * 宽屏：侧栏在布局中收起 / 展开（记住选择）；窄屏：侧栏是浮层抽屉，一次只开一个，which = null 表示全部关闭 */
 const PANES = 'huxing-panes';
@@ -969,7 +992,7 @@ function syncPaneBtns(){
   $('#stage').classList.toggle('drawer-panel', n && vis('panel'));   // 属性抽屉盖住画面时让出底部工具条
 }
 function closeDrawers(){ if (narrow()) drawer(null); }
- 
+
 function roomPanel(r){
   const st = state.rooms[r.id], a = area(r.poly), [x0,y0,x1,y1] = bbox(r.poly), inside = state.furniture.filter(f => f.cx>x0&&f.cx<x1&&f.cy>y0&&f.cy<y1);
   const mats = Object.entries(MATS).map(([k,m]) => `<button class="mat ${k===st.mat?'on':''}" data-mat="${k}"><i style="background:${m.sw}"></i><span>${nm(m.name)}<small>¥${m.price}/m²</small></span></button>`).join('');
@@ -994,7 +1017,7 @@ function bindRoomPanel(){
   document.querySelectorAll('#panel tr[data-fid]').forEach(tr => tr.onclick = () => select({kind:'furn', id:tr.dataset.fid}));
   $('#back').onclick = () => select(null);
 }
- 
+
 function furnPanel(f){
   return `<section><h3>${tr('家具属性','Furniture')}</h3>
     <div class="form">
@@ -1029,7 +1052,7 @@ function bindFurnPanel(f){
   $('#aBot').onclick = () => mutate(() => { const i = state.furniture.findIndex(g => g.id===f.id); state.furniture.unshift(...state.furniture.splice(i,1)); });
   $('#back').onclick = () => select(null);
 }
- 
+
 /* ======================= 操作 ======================= */
 function select(sel){ ui.sel = sel; renderSel(); renderPanel(); }
 function rotateSel(d){ if (ui.sel?.kind==='furn') mutate(() => { const f = getF(ui.sel.id); f.rot = norm(f.rot + d); }); }
@@ -1078,7 +1101,7 @@ function addWallPoint(q){
   toast(tr('已添加墙体', `Added ${h ? w[2]-w[0] : w[3]-w[1]} mm wall`));
 }
 function setTool(t){
-  ui.tool = t; ui.wsel = null; requestAnimationFrame(drawWallSel); ui.wA = null; ui.mA = null; ui.mCur = null;
+  ui.tool = t; ui.osel = null; ui.wsel = null; requestAnimationFrame(drawWallSel); ui.wA = null; ui.mA = null; ui.mCur = null;
   svg.setAttribute('class', 'tool-' + t);
   document.querySelectorAll('#tools .btn').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   syncModeHint();
@@ -1091,7 +1114,7 @@ function syncModeHint(){
     demolish:tr('点击灰色非承重墙标记拆除，再次点击恢复 · 黑色承重墙不可拆', 'Click a grey non-bearing wall to remove it, click again to restore · black bearing walls cannot be removed')};
   const h = $('#modehint'); h.textContent = hints[ui.tool]; h.classList.toggle('show', !!hints[ui.tool]);
 }
- 
+
 /* ======================= 视图 ======================= */
 function applyView(){
   const W = svg.clientWidth, H = svg.clientHeight;
@@ -1116,12 +1139,12 @@ function zoomAt(ns, mx, my){
 }
 const zoomCenter = k => zoomAt(view.s*k, svg.clientWidth/2, svg.clientHeight/2);
 const setRatio = r => zoomAt(1/(r*PX_MM), svg.clientWidth/2, svg.clientHeight/2);
- 
+
 function toMM(e){
   const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
   return pt.matrixTransform(svg.getScreenCTM().inverse());
 }
- 
+
 /* ======================= 吸附 ======================= */
 const grid = () => 10;
 function snapMove(f, cx, cy){
@@ -1145,7 +1168,7 @@ function snapPoint(p, shift){
   if (shift && ui.mA){ if (Math.abs(x-ui.mA.x) > Math.abs(y-ui.mA.y)) y = ui.mA.y; else x = ui.mA.x; }
   return {x, y};
 }
- 
+
 /* ======================= 指针交互 ======================= */
 let drag = null, pinch = null;
 const touches = new Map();                     // 当前按在平面图上的手指
@@ -1171,7 +1194,7 @@ function endDrag(cancel){
   }
   if (d.moved){ commit(d.before); renderAll(); }
 }
- 
+
 svg.addEventListener('pointerdown', e => {
   if (e.button === 1 || e.button === 2) return;
   closeDrawers(); $('details.menu').open = false;
@@ -1209,7 +1232,7 @@ svg.addEventListener('pointerdown', e => {
   }
   svg.setPointerCapture(e.pointerId);
 });
- 
+
 svg.addEventListener('pointermove', e => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if (pinch){
@@ -1254,7 +1277,7 @@ svg.addEventListener('pointermove', e => {
   }
   renderFurn(); renderSel();
 });
- 
+
 function onPointerEnd(e){
   touches.delete(e.pointerId);
   if (pinch){ if (touches.size < 2) pinch = null; return; }   // 双指结束后，剩下的手指不再触发操作
@@ -1264,7 +1287,7 @@ svg.addEventListener('pointerup', onPointerEnd);
 svg.addEventListener('pointercancel', onPointerEnd);
 // 阻止 iPad Safari 把双指手势当成整页缩放
 ['gesturestart','gesturechange','gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
- 
+
 svg.addEventListener('wheel', e => {
   e.preventDefault();
   const r = svg.getBoundingClientRect();
@@ -1275,6 +1298,11 @@ function drawWallSel(){
   if (!g){ g = document.createElementNS('http://www.w3.org/2000/svg','g'); g.id = 'gWallSel'; }
   $('#gWalls').parentNode.appendChild(g);
   const w = ui.tool === 'editwall' && ui.wsel != null && !state.demolished.includes('w'+ui.wsel) && WALLS[ui.wsel];
+  const op = ui.tool === 'editwall' && ui.osel && ({wins:WINS, doors:DOORS, slides:SLIDES})[ui.osel[0]][ui.osel[1]];
+  bar.style.display = (w || op) && !document.body.classList.contains('m3d') ? 'flex' : 'none';
+  bar.querySelector('#selFlip').style.display = op && ui.osel[0] === 'doors' ? '' : 'none';
+  if (op){ const [a,b,c,d] = op.rect || op, k = 1 / svg.getScreenCTM().a;
+    g.innerHTML = `<rect x="${a}" y="${b}" width="${c-a}" height="${d-b}" fill="rgba(46,125,220,.35)" stroke="#2e7ddc" stroke-width="${3*k}"/>`; return; }
   if (!w){ g.innerHTML = ''; return; }
   const [x0,y0,x1,y1] = w, h = x1-x0 >= y1-y0, k = 1 / svg.getScreenCTM().a, cx = (x0+x1)/2, cy = (y0+y1)/2;
   const dot = (end,x,y) => `<circle data-end="${end}" cx="${x}" cy="${y}" r="${9*k}" fill="#fff" stroke="#c65b3a" stroke-width="${3*k}" style="cursor:${h?'ew':'ns'}-resize"/>`;
@@ -1282,6 +1310,71 @@ function drawWallSel(){
     + dot(0, h?x0:cx, h?cy:y0) + dot(1, h?x1:cx, h?cy:y1)
     + `<text x="${cx}" y="${y0-14*k}" text-anchor="middle" font-size="${13*k}" fill="#c65b3a" font-weight="700">${Math.max(x1-x0,y1-y0)} mm</text>`;
 }
+// ---- doors and windows ----
+const openings = () => state.openings ||= JSON.parse(ORIG_OPEN);
+const boxOf = d => { const x = [d.h[0], d.h[0] + (d.c[0]+d.o[0])*d.len], y = [d.h[1], d.h[1] + (d.c[1]+d.o[1])*d.len]; return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)]; };
+function openingAt(p){
+  const t = 6 / svg.getScreenCTM().a, hit = r => p.x >= r[0]-t && p.x <= r[2]+t && p.y >= r[1]-t && p.y <= r[3]+t;
+  const all = [...DOORS.map((d,i) => ['doors',i,d.rect]), ...WINS.map((r,i) => ['wins',i,r]), ...SLIDES.map((d,i) => ['slides',i,d.rect])];
+  return all.find(a => hit(a[2])) || DOORS.map((d,i) => ['doors',i,boxOf(d)]).find(a => hit(a[2]));
+}
+function removeSelected(){
+  if (ui.osel){ const [k,i] = ui.osel; ui.osel = null;
+    return mutate(() => { const [gone] = openings()[k].splice(i,1);
+      if (k === 'wins') state.added.push([...gone, 'e']);   // fill the hole with wall
+      else openings().gaps.push(gone.rect); });             // open doorway, rooms stay listed
+  }
+  if (ui.wsel != null){ const i = ui.wsel; ui.wsel = null; toggleWall('w'+i); }
+}
+function flipDoor(){
+  if (ui.osel?.[0] !== 'doors') return;
+  mutate(() => { const d = openings().doors[ui.osel[1]], r = d.rect, h = r[2]-r[0] >= r[3]-r[1], a = h ? 0 : 1;
+    const atStart = d.c[a] > 0, side = d.o[1-a];
+    const s = side > 0 ? atStart : !atStart, o = -side;   // cycles through all four swings
+    d.c = h ? [s?1:-1, 0] : [0, s?1:-1]; d.o = h ? [0, o] : [o, 0];
+    d.h = h ? [s ? r[0] : r[2], (r[1]+r[3])/2] : [(r[0]+r[2])/2, s ? r[1] : r[3]]; d.len = r[a+2]-r[a]; });
+}
+function addOpening(kind, p){
+  const i = wallAt(p), w = i >= 0 && WALLS[i];
+  if (!w || w[4] === 'b') return toast(tr('请点击墙体（柱子除外）', 'Click on a wall (not a column)'));
+  const h = w[2]-w[0] >= w[3]-w[1], a = h ? 0 : 1, L = w[a+2]-w[a];
+  if (L < 500) return toast(tr('墙体太短', 'That wall piece is too short'));
+  const W = Math.min(kind === 'doors' ? 900 : 1200, L), from = Math.round(Math.max(w[a], Math.min((h ? p.x : p.y) - W/2, w[a+2]-W))/10)*10;
+  const r = w.slice(0,4); r[a] = from; r[a+2] = Math.min(from+W, w[a+2]);
+  const parts = [[w[a], r[a]], [r[a+2], w[a+2]]].filter(q => q[1]-q[0] > 0).map(q => { const n = w.slice(); n[a] = q[0]; n[a+2] = q[1]; return n; });
+  mutate(() => {
+    const o = openings();
+    if (kind === 'wins') o.wins.push(r);
+    else { const up = (h ? p.y : p.x) < (w[1-a] + w[3-a])/2 ? -1 : 1;
+      o.doors.push({name:'Door', rect:r, h: h ? [r[0], (r[1]+r[3])/2] : [(r[0]+r[2])/2, r[1]], c: h ? [1,0] : [0,1], o: h ? [0,up] : [up,0], len:r[a+2]-r[a]}); }
+    const first = parts.shift();
+    if (i >= BASE_WALLS){ state.added.splice(i-BASE_WALLS, 1, ...(first ? [first] : [])); }
+    else if (first) state.edits[i] = first;
+    else state.demolished.push('w'+i);
+    state.added.push(...parts);
+  });
+  setTool('editwall'); ui.osel = [kind, kind === 'wins' ? WINS.length-1 : DOORS.length-1]; drawWallSel();
+}
+const bar = document.createElement('div');
+bar.style.cssText = 'position:fixed;left:50%;bottom:48px;transform:translateX(-50%);display:none;gap:8px;z-index:50';
+bar.innerHTML = '<button class="btn on" id="selDel">🗑 Delete</button><button class="btn on" id="selFlip">⇄ Flip door</button>';
+document.body.appendChild(bar);
+bar.querySelector('#selDel').onclick = removeSelected;
+bar.querySelector('#selFlip').onclick = flipDoor;
+svg.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  if (ui.tool === 'adddoor' || ui.tool === 'addwindow'){ e.stopImmediatePropagation(); return addOpening(ui.tool === 'adddoor' ? 'doors' : 'wins', toMM(e)); }
+  if (ui.tool !== 'editwall' || e.target.dataset.end !== undefined) return;
+  const hit = openingAt(toMM(e));
+  ui.osel = hit ? [hit[0], hit[1]] : null;
+  if (hit){ e.stopImmediatePropagation(); ui.wsel = null; select(null); drawWallSel(); }
+}, true);
+svg.addEventListener('pointerdown', e => {
+  if (ui.tool !== 'demolish' || e.button !== 0) return;
+  const p = toMM(e), t = 8 / svg.getScreenCTM().a;
+  const i = state.measures.findIndex(({a,b}) => { const dx = b.x-a.x, dy = b.y-a.y, k = Math.max(0, Math.min(1, ((p.x-a.x)*dx + (p.y-a.y)*dy) / (dx*dx+dy*dy || 1))); return Math.hypot(p.x-a.x-k*dx, p.y-a.y-k*dy) < t; });
+  if (i >= 0){ e.stopImmediatePropagation(); mutate(() => state.measures.splice(i,1)); }
+}, true);
 let wdrag = null;
 function wallAt(p){  // nearest wall within 8 screen px, even under labels or openings
   let best = -1, bd = 8 / svg.getScreenCTM().a, ba = Infinity;
@@ -1326,14 +1419,15 @@ svg.addEventListener('pointermove', e => {
 }, true));
 svg.addEventListener('wheel', () => requestAnimationFrame(drawWallSel));
 addEventListener('keydown', e => {
-  if (ui.wsel == null || ui.tool !== 'editwall' || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-  if (e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); e.stopImmediatePropagation(); const i = ui.wsel; ui.wsel = null; toggleWall('w'+i); }
-  else if (e.key === 'Escape'){ ui.wsel = null; drawWallSel(); }
+  if ((ui.wsel == null && !ui.osel) || ui.tool !== 'editwall' || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); e.stopImmediatePropagation(); removeSelected(); }
+  else if (e.key.toLowerCase() === 'f'){ e.stopImmediatePropagation(); flipDoor(); }
+  else if (e.key === 'Escape'){ ui.wsel = ui.osel = null; drawWallSel(); }
 }, true);
 svg.addEventListener('dblclick', e => { if (ui.tool==='select' && e.target.closest('[data-fid]')) rotateSel(90); });
 svg.addEventListener('contextmenu', e => { if (ui.tool==='measure'){ e.preventDefault(); ui.mA = null; renderMeasure(); } });
- 
- 
+
+
 /* ======================= 键盘 ======================= */
 document.addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
@@ -1361,7 +1455,7 @@ document.addEventListener('keydown', e => {
   else if (k === '+' || k === '=') zoomCenter(1.25);
   else if (k === '-') zoomCenter(.8);
 });
- 
+
 /* ======================= 家具库 ======================= */
 function buildLib(){
   $('#lib').innerHTML = LIB.map((c,ci) => `<h4>${nm(c.cat)}</h4><div class="lib-grid">${c.items.map((it,ii) => {
@@ -1377,7 +1471,7 @@ function buildLib(){
   }));
 }
 const itemOf = el => { const [ci, ii] = el.dataset.key.split(':').map(Number); return LIB[ci].items[ii]; };
- 
+
 // 家具库拖放：用 pointer 事件实现（iPad 上 HTML5 拖放不可靠）。
 // 列表设置了 touch-action:pan-y，竖向滑动交给浏览器滚动（会触发 pointercancel），横向拖动才开始拖放。
 let libDrag = null;
@@ -1427,7 +1521,7 @@ function endLibDrag(e, ok){
 }
 addEventListener('pointerup', e => endLibDrag(e, true));
 addEventListener('pointercancel', e => endLibDrag(e, false));
- 
+
 /* ======================= 导入导出 ======================= */
 function download(name, blob){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 function exportPNG(){
@@ -1448,11 +1542,11 @@ function exportPNG(){
   };
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
 }
- 
+
 /* ======================= 杂项 ======================= */
 let toastT;
 function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
- 
+
 /* ======================= 2D / 3D 切换 ======================= */
 let viewMode = '2d', switching = false;
 const is3D = () => viewMode === '3d';
@@ -1473,7 +1567,7 @@ async function setView(m){
 }
 document.querySelectorAll('.menu-pop .btn').forEach(b => b.addEventListener('click', () => b.closest('details').open = false));
 document.querySelectorAll('#viewSeg .btn').forEach(b => b.onclick = () => setView(b.dataset.view));
- 
+
 document.querySelectorAll('#tools .btn').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 document.querySelectorAll('#layers .btn').forEach(b => b.onclick = () => {
   const k = b.dataset.layer; ui.layers[k] = !ui.layers[k]; b.classList.toggle('on', ui.layers[k]);
@@ -1487,7 +1581,7 @@ $('#s60').onclick = () => { setRatio(60); toast(tr('已按 1:60 显示（与原�
 $('#s100').onclick = () => setRatio(100);
 $('#undo').onclick = undo; $('#redo').onclick = redo;
 $('#clearAll').onclick = clearLayout;
- 
+
 /* 全屏：标准 API + Safari（iPad）的 webkit 前缀版本 */
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
 function toggleFullscreen(){
@@ -1535,7 +1629,7 @@ new ResizeObserver(() => {
   else { view.x0 -= (w - lastW)/2/view.s; view.y0 -= (h - lastH)/2/view.s; applyView(); }
   lastW = w; lastH = h;
 }).observe(svg);
- 
+
 function setLang(l){
   LANG = l; try { localStorage.setItem(LANG_KEY, l); } catch(e) {}
   applyStaticLang(); syncFullscreen(); syncModeHint(); syncPaneBtns();
@@ -1544,7 +1638,7 @@ function setLang(l){
   window.View3D?.relang();
 }
 $('#langSel').onclick = e => { const l = e.target.closest('[data-lang]')?.dataset.lang; if (l && l !== LANG) setLang(l); };
- 
+
 applyStaticLang(); syncFullscreen();
 buildDefs(); buildLib(); renderOpenings(); renderDims();
 $('#tip').textContent = TIPS()['2d'];
@@ -1563,19 +1657,19 @@ import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {CSS2DRenderer, CSS2DObject} from 'three/addons/renderers/CSS2DRenderer.js';
- 
+
 const stage = $('#stage'), host = $('#view3d');
 const OX = 6000, OY = 5140, H = 2.8, FOV = 45;       // 户型中心放在世界原点，层高 2.8 m
 const wx = x => (x - OX) / 1000, wz = y => (y - OY) / 1000, M = v => v / 1000;
 const SW = () => stage.clientWidth, SH = () => stage.clientHeight;
 const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit'};
- 
+
 let inited = false, active = false, raf = 0, anim = null, fly = null;
 let renderer, labelRenderer, scene, camera, orbit, walkCtl, hemi, sun, ground, glassMat, wallMat, capMat, frameMat;
 let archFloor, archUp, furnG, labelG, lampG, colliders = [], selKey = null, selHelper = null;
 let sigArch = '', sigFurn = '', sigLabels = '', grow = 1, furnGrow = 1;
 const doors = [], keys = {};
- 
+
 /* ======================= 初始化 ======================= */
 function init(){
   if (inited) return; inited = true;
@@ -1589,7 +1683,7 @@ function init(){
   labelRenderer.setSize(SW(), SH());
   Object.assign(labelRenderer.domElement.style, {position:'absolute', inset:'0', pointerEvents:'none'});
   host.appendChild(labelRenderer.domElement);
- 
+
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(FOV, SW()/SH(), .05, 300);
   orbit = new OrbitControls(camera, renderer.domElement);
@@ -1597,7 +1691,7 @@ function init(){
   walkCtl = new PointerLockControls(camera, document.body);
   walkCtl.addEventListener('lock', () => { $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'block'; });
   walkCtl.addEventListener('unlock', () => { if (opt.mode === 'walk'){ $('#walkOverlay').style.display = 'flex'; $('#cross').style.display = 'none'; } });
- 
+
   hemi = new THREE.HemisphereLight(0xfff8ee, 0xb9a88f, 1.1);
   sun = new THREE.DirectionalLight(0xfff1dd, 2.6);
   sun.castShadow = true; sun.shadow.mapSize.setScalar(COARSE ? 2048 : 4096);   // 平板 GPU 用小一点的阴影贴图
@@ -1606,14 +1700,14 @@ function init(){
   ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({color:0xf2eee7, roughness:1}));
   ground.rotation.x = -Math.PI/2; ground.position.y = -0.015; ground.receiveShadow = true;
   scene.add(hemi, sun, sun.target, ground);
- 
+
   const pm = new THREE.PMREMGenerator(renderer); envTex = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
   glassMat = new THREE.MeshPhysicalMaterial({color:0xcfe6ef, roughness:.05, transparent:true, opacity:.28, depthWrite:false, side:THREE.DoubleSide});
   wallMat = mat('#f4f1eb', {roughness:.92}); capMat = mat('#34312d', {roughness:.9}); frameMat = mat('#5d6166', {roughness:.5, metalness:.4});
- 
+
   archFloor = new THREE.Group(); archUp = new THREE.Group(); furnG = new THREE.Group(); labelG = new THREE.Group(); lampG = new THREE.Group();
   scene.add(archFloor, archUp, furnG, labelG, lampG);
- 
+
   const cv = renderer.domElement; let downAt = null, look = null;
   cv.addEventListener('pointerdown', e => {
     downAt = [e.clientX, e.clientY]; window.closeDrawers();
@@ -1624,7 +1718,7 @@ function init(){
     lookBy(e.clientX - look.x, e.clientY - look.y); look.x = e.clientX; look.y = e.clientY;
   });
   cv.addEventListener('pointercancel', e => { if (look?.id === e.pointerId) look = null; });
- 
+
   // 按住已选中的家具拖动：沿地面摆放（与 2D 共用网格和贴墙吸附）。
   // 在父元素上用捕获阶段监听，赶在 OrbitControls 之前关掉它，避免同时旋转镜头
   let fdrag = null;
@@ -1649,7 +1743,7 @@ function init(){
     if (d.moved){ commit(d.before); renderAll(); }
   };
   cv.addEventListener('pointerup', endF); cv.addEventListener('pointercancel', endF);
- 
+
   cv.addEventListener('pointerup', e => {
     const tap = downAt && Math.hypot(e.clientX-downAt[0], e.clientY-downAt[1]) <= TAP;
     if (look?.id === e.pointerId){
@@ -1670,7 +1764,7 @@ function init(){
   }).observe(stage);
   bindUI();
 }
- 
+
 /* ======================= 材质 ======================= */
 const matCache = new Map();
 let envTex = null, envK = 1;
@@ -1729,7 +1823,7 @@ function floorMat(kind){
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return floorMats[kind] = new THREE.MeshStandardMaterial({map:t, roughness:s.rough});
 }
- 
+
 /* ======================= 几何小工具（y = 底面高度） ======================= */
 const asMat = m => typeof m === 'string' ? mat(m) : m;
 const sh = o => { o.castShadow = o.receiveShadow = true; return o; };
@@ -1786,7 +1880,7 @@ const fabric = c => mat(c, {roughness:.96});
 const woodM = c => mat(c, {roughness:.55});
 const screenMat = (glow = '#1a2636') => mat('#0b0e13', {roughness:.1, metalness:.3, emissive:glow, emissiveIntensity:.35});
 const glowMat = (c = '#fff4dc', e = '#ffdca0', k = .5) => mat(c, {emissive:e, emissiveIntensity:k, roughness:.9, side:THREE.DoubleSide});
- 
+
 // 拉手：y 为拉手中心，z 为门板正面
 function pull(g, len, vert, x, y, z){
   const m = hwMat(), o = new THREE.Group();
@@ -1826,7 +1920,7 @@ function tableLamp(g, x, y, z, s = 1){
   g.add(lathe([[.13*s, 0], [.1*s, .18*s]], glowMat('#f6ecd9', '#ffdca0', .35), x, y + .26*s, z, 40), blob(.03*s, .03*s, .03*s, glowMat('#fff', '#ffe2b0', 1), x, y + .31*s, z, 12));
 }
 const plate = (g, r, x, y, z) => g.add(lathe([[0, 0], [r*.6, 0], [r*.72, .008], [r, .02]], ceramic({side:THREE.DoubleSide}), x, y, z, 32));
- 
+
 /* ======================= 家具模型（局部坐标：背面朝 -z） ======================= */
 function buildFurniture(f){
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
@@ -2314,7 +2408,7 @@ function buildFurniture(f){
   g.userData.fid = f.id;
   return g;
 }
- 
+
 /* ======================= 建筑 ======================= */
 function clearGroup(g){ g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); g.clear(); }
 function wallBox([x0, y0, x1, y1], yb, yt, m){
@@ -2330,7 +2424,7 @@ function wallBox([x0, y0, x1, y1], yb, yt, m){
 }
 const edgeMat = new THREE.LineBasicMaterial({color:0x6f675b}), skirtMat = new THREE.MeshStandardMaterial({color:'#8b7f6e', roughness:.6});
 function shapeOf(poly, flip){ const s = new THREE.Shape(); poly.forEach(([x, y], i) => s[i ? 'lineTo' : 'moveTo'](wx(x), flip ? wz(y) : -wz(y))); return s; }
- 
+
 function buildArch(){
   clearGroup(archFloor); clearGroup(archUp); lampG.clear(); doors.length = 0; colliders = [];
   const top = opt.cut;
@@ -2393,13 +2487,13 @@ function buildArch(){
   });
   applyLight(); applyGrow();
 }
- 
+
 function buildFurn(){
   clearGroup(furnG);
   state.furniture.forEach(f => furnG.add(buildFurniture(f)));
   furnG.visible = opt.furn; selKey = null; applyGrow();
 }
- 
+
 function buildLabels(){
   labelG.children.slice().forEach(o => { o.element.remove(); labelG.remove(o); });
   ROOMS.filter(r => r.at).forEach(r => {
@@ -2416,16 +2510,16 @@ function buildLabels(){
     b.dataset.room === '__all' ? flyTo(isoWhole()) : flyToRoom(b.dataset.room);
   });
 }
- 
+
 // 只重建变化的部分
 function sync(force){
   if (!inited || (!active && !force)) return;
-  const a = JSON.stringify([state.rooms, state.demolished, state.added, state.edits, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
+  const a = JSON.stringify([state.rooms, state.demolished, state.added, state.edits, state.openings, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
   if (force || a !== sigArch){ sigArch = a; buildArch(); }
   if (force || f !== sigFurn){ sigFurn = f; buildFurn(); }
   if (force || l !== sigLabels){ sigLabels = l; buildLabels(); }
 }
- 
+
 // CSS2DRenderer 只看标签自身的 visible，不继承父级，所以逐个设置
 function showLabels(v){ labelG.visible = v; labelG.children.forEach(o => o.visible = v); }
 function applyGrow(){
@@ -2434,7 +2528,7 @@ function applyGrow(){
   furnG.scale.y = Math.max(furnGrow, .001);
   lampG.visible = grow > .99;
 }
- 
+
 /* ======================= 日照 / 夜景 ======================= */
 function applyLight(){
   const t = (opt.hour - 6) / 12, az = Math.PI * (.15 + t*.7), el = Math.sin(Math.PI*t) * 1.05 + .15, warm = 1 - Math.sin(Math.PI*t);
@@ -2450,7 +2544,7 @@ function applyLight(){
   const h = Math.floor(opt.hour), m = Math.round((opt.hour - h)*60);
   $('#sunT').textContent = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
 }
- 
+
 /* ======================= 相机位姿 / 动画 ======================= */
 const ease = t => t < .5 ? 4*t*t*t : 1 - (-2*t + 2)**3/2;
 const clamp01 = t => Math.max(0, Math.min(1, t));
@@ -2488,7 +2582,7 @@ function flyToRoom(id){
   const dist = size*1.3 + 2.2;
   flyTo(pose(t, new THREE.Vector3(t.x + dir.x*dist*.7, dist*1.05, t.z + dir.z*dist*.7)));
 }
- 
+
 /* ======================= 进入 / 退出 3D ======================= */
 async function enter(){
   init(); active = true;
@@ -2527,7 +2621,7 @@ async function exit(){
   stage.classList.remove('animating');
   grow = furnGrow = 1; applyGrow();
 }
- 
+
 /* ======================= 选择 / 拾取 ======================= */
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 function pick(e){
@@ -2572,7 +2666,7 @@ function updateSel(){
   }
   if (selHelper) selHelper.update();
 }
- 
+
 /* ======================= 漫游 ======================= */
 // 触屏漫游：左下虚拟摇杆移动，在画面上拖动转向（iPad 不支持鼠标指针锁定）
 const HINT_ORBIT = () => COARSE ? tr('单指旋转 · 双指缩放 / 平移 · 点选家具后可拖动摆放 · 点门开关', '1 finger orbits · 2 fingers zoom / pan · select furniture to drag it · tap doors to open')
@@ -2658,7 +2752,7 @@ addEventListener('keydown', e => {
   if (opt.mode === 'walk' && e.code === 'KeyE'){ const h = pick(); if (h?.door && h.dist < 2.5) h.door.open = !h.door.open; }
 });
 addEventListener('keyup', e => keys[e.code] = false);
- 
+
 /* ======================= 工具栏 ======================= */
 function syncModeBtns(){ document.querySelectorAll('#modes3d .btn').forEach(b => b.classList.toggle('on', b.dataset.mode === opt.mode)); }
 function syncCutBtns(){ document.querySelectorAll('[data-cut]').forEach(b => b.classList.toggle('on', +b.dataset.cut === opt.cut)); }
@@ -2691,7 +2785,7 @@ function bindUI(){
   });
   $('#sun').oninput = e => { opt.hour = +e.target.value; applyLight(); };
 }
- 
+
 /* ======================= 主循环 ======================= */
 const clock = new THREE.Clock();
 function startLoop(){ if (!raf){ clock.getDelta(); raf = requestAnimationFrame(loop); } }
@@ -2707,13 +2801,12 @@ function loop(){
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
 }
- 
+
 function shot(){ const a = document.createElement('a'); a.download = tr('户型装修方案', 'floor-plan-design') + '-3D.png'; a.href = renderer.domElement.toDataURL('image/png'); a.click(); }
- 
+
 function relang(){ syncWalkTexts(); if (inited) buildLabels(); }
- 
+
 window.View3D = {enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
 </script>
 </body>
 </html>
- 
